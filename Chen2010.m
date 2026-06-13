@@ -133,19 +133,32 @@ Params.sj=[0.9985995, 0.9985575, 0.998498, 0.9985075, 0.9986075, 0.998641, 0.998
 Params.sj(end)=0; % I need this for the accidental bequests calculations. Not sure how Chen (2010) treated it.
 
 %% Grids and exogenous shocks
+precision='single';
+if strcmp(precision,'single')
+    vfoptions.precision='single';
+    vfoptions.indexT='int32';
+    cast2precision=@(x) single(x)
+    cast2index=@(x) int32(x)
+else
+    vfoptions.precision='double';
+    vfoptions.indexT='double';
+    cast2precision=@(x) x
+    cast2index=@(x) x
+end
+
 % Grid for housing, from 0 to 20 (which are min and max values used by Chen2010 codes)
 minh=0; % min for housing; note that h'=0 means renter
 maxh=20; % maximum value of housing: 
-h_grid=minh + (maxh-minh)*linspace(0,1,n_a(2))'.^3; % note: ^3 is adding curvature, so most points are near hmin
+h_grid=minh + (maxh-minh)*linspace(cast2precision(0),1,n_a(2))'.^3; % note: ^3 is adding curvature, so most points are near hmin
 
 % Note: -(1-Params.gamma)*maxh is the minimum possible value of assets, and maxassets is the maximum possible value
 minassets=-(1-Params.gamma)*maxh;
 maxassets=100; % maximum value of assets (Chen 2010 codes uses 100)
 % First, the negative part of the grid: equally spaced from -(1-Params.gamma)*maxh up to 0. 
 n_a_neg = round(0.1*n_a(1)); % use 1/10 of points in the negative assets range
-asset_grid_neg = linspace(minassets,0,n_a_neg)';
+asset_grid_neg = linspace(cast2precision(minassets),0,n_a_neg)';
 % Second, the positive part of the grid (more points nearer 0)
-asset_grid_pos=maxassets*linspace(0,1,n_a(1)-n_a_neg+1)'.^3;
+asset_grid_pos=maxassets*linspace(cast2precision(0),1,n_a(1)-n_a_neg+1)'.^3;
 asset_grid = [asset_grid_neg(1:n_a_neg-1); asset_grid_pos]; % Note: both contain zero, so omit it from asset_grid_neg
 a_grid=[asset_grid; h_grid]; % stacked column vector
 
@@ -154,26 +167,36 @@ if useTauchen==0
     kfttoptions.initialj1sigmaz=Params.sigma_z1;
     kfttoptions.nSigmas=sqrt(7/2); % plus/minus 7/2 std deviations as the max/min grid points % This is what Chen2010 codes use (in Tauchen)
     [z_grid_J, pi_z_J,jequaloneDistz,otheroutputs] = discretizeLifeCycleAR1_KFTT(0,Params.rho_z,Params.sigma_z_epsilon,n_z,N_j,kfttoptions);
+    z_grid_J=cast2precision(z_grid_J);
+    pi_z_J=cast2precision(pi_z_J);
+    otheroutputs=cast2precision(otheroutputs);
     z_grid_J=exp(z_grid_J);
 elseif useTauchen==1
     % Just for comparison, use Tauchen to see what the grid Chen (2010) would have had looks like
-    tauchenoptions=struct();
     Tauchen_q=sqrt(7/2); % plus/minus sqrt(7/2) std deviations as the max/min grid points % This is exactly what Chen (2010) codes use
-    [z_grid,pi_z]=discretizeAR1_Tauchen(0,Params.rho_z,Params.sigma_z_epsilon,n_z,Tauchen_q,tauchenoptions);
+    [z_grid,pi_z]=discretizeAR1_Tauchen(0,Params.rho_z,Params.sigma_z_epsilon,n_z,Tauchen_q);
     z_grid=exp(z_grid); % Ranges from 0.7 to 1.4
     [z_mean,~,~,~]=MarkovChainMoments(z_grid,pi_z);
+    pi_z=cast2precision(pi_z);
     z_grid=z_grid/z_mean; % renormalize grid to be mean 1 (Chen2010 codes do this)
     % I will put the initial dist onto this grid
     jequaloneDistz=MVNormal_ProbabilitiesOnGrid(log(z_grid),1,Params.sigma_z1,n_z); % Chen2010 codes do initial dist on z as log-normal
 end
+jequaloneDistz=cast2precision(jequaloneDistz);
+z_grid=cast2precision(z_grid);
 
-d_grid=[]; % no d variable
+d_grid=cast2precision([]); % no d variable
 
 %% Return fn
 DiscountFactorParamNames={'beta','sj'};
 
-ReturnFn=@(aprime,hprime,a,h,z,kappaj,r,tau_p,theta,upsilon,sigma,gamma,phi,alpha,delta_k,delta_o,delta_r,agej,Jr,b,Tr)...
-    Chen2010_ReturnFn(aprime,hprime,a,h,z,kappaj,r,tau_p,theta,upsilon,sigma,gamma,phi,alpha,delta_k,delta_o,delta_r,agej,Jr,b,Tr);
+if strcmp(precision,'single')
+    ReturnFn=@(aprime,hprime,a,h,z,kappaj,r,tau_p,theta,upsilon,sigma,gamma,phi,alpha,delta_k,delta_o,delta_r,agej,Jr,b,Tr)...
+        Chen2010_ReturnFn_single(aprime,hprime,a,h,z,kappaj,r,tau_p,theta,upsilon,sigma,gamma,phi,alpha,delta_k,delta_o,delta_r,agej,Jr,b,Tr);
+else
+    ReturnFn=@(aprime,hprime,a,h,z,kappaj,r,tau_p,theta,upsilon,sigma,gamma,phi,alpha,delta_k,delta_o,delta_r,agej,Jr,b,Tr)...
+        Chen2010_ReturnFn(aprime,hprime,a,h,z,kappaj,r,tau_p,theta,upsilon,sigma,gamma,phi,alpha,delta_k,delta_o,delta_r,agej,Jr,b,Tr);
+end
 
 %% General eqm parameters
 Params.r=0.0635; % This is an initial guess, but it is also the value that Chen (2010) reports as being the initial stationary general eqm
@@ -216,13 +239,15 @@ end
 Params.mewj=Params.mewj/sum(Params.mewj); % Normalize total mass to one
 
 %% Initial age 20 (period 1) distribution
-jequaloneDist=zeros([n_a,n_z],'gpuArray');
+jequaloneDist=zeros([n_a,n_z],precision,'gpuArray');
 % Everyone is born with zero assets and zero housing
 [~,zeroassetindex]=min(abs(asset_grid));
 jequaloneDist(zeroassetindex,1,:)=shiftdim(jequaloneDistz,-2); % initial dist of z, with zero assets and zero housing
 
 %% Agent distribution
 simoptions=struct(); % defaults
+simoptions.precision=vfoptions.precision;
+simoptions.indexT=vfoptions.indexT;
 if useTauchen==0
     StationaryDist=StationaryDist_FHorz_Case1(jequaloneDist,AgeWeightParamNames,Policy,n_d,n_a,n_z,N_j,pi_z_J,Params,simoptions);
 elseif useTauchen==1
@@ -233,10 +258,18 @@ end
 FnsToEvaluate.A=@(aprime,hprime,a,h,z) a;
 FnsToEvaluate.N=@(aprime,hprime,a,h,z,kappaj) kappaj*z;
 FnsToEvaluate.H=@(aprime,hprime,a,h,z) h; % housing
-FnsToEvaluate.Hr=@(aprime,hprime,a,h,z,kappaj,r,tau_p,theta,upsilon,phi,alpha,delta_k,delta_o,delta_r,agej,Jr,b,Tr) (hprime==0)*Chen2010_HousingServicesFn(aprime,hprime,a,h,z,kappaj,r,tau_p,theta,upsilon,phi,alpha,delta_k,delta_o,delta_r,agej,Jr,b,Tr); % rental housing=housing services used by renters
+if strcmp(precision,'single')
+    FnsToEvaluate.Hr=@(aprime,hprime,a,h,z,kappaj,r,tau_p,theta,upsilon,phi,alpha,delta_k,delta_o,delta_r,agej,Jr,b,Tr) (hprime==0)*Chen2010_HousingServicesFn_single(aprime,hprime,a,h,z,kappaj,r,tau_p,theta,upsilon,phi,alpha,delta_k,delta_o,delta_r,agej,Jr,b,Tr); % rental housing=housing services used by renters
+else
+    FnsToEvaluate.Hr=@(aprime,hprime,a,h,z,kappaj,r,tau_p,theta,upsilon,phi,alpha,delta_k,delta_o,delta_r,agej,Jr,b,Tr) (hprime==0)*Chen2010_HousingServicesFn(aprime,hprime,a,h,z,kappaj,r,tau_p,theta,upsilon,phi,alpha,delta_k,delta_o,delta_r,agej,Jr,b,Tr); % rental housing=housing services used by renters
+end
 FnsToEvaluate.pensiontaxrevenue=@(aprime,hprime,a,h,z,tau_p,w,kappaj) tau_p*w*kappaj*z;
 FnsToEvaluate.pensionspend=@(aprime,hprime,a,h,z,agej,Jr,b) (agej>=Jr)*b;
-FnsToEvaluate.accidentalbeqleft=@(aprime,hprime,a,h,z,r,sj,delta_o) (1+r)*aprime*(1-sj)+(1-delta_o)*hprime*(1-sj);
+if strcmp(precision,'single')
+    FnsToEvaluate.accidentalbeqleft=@(aprime,hprime,a,h,z,r,sj,delta_o) (single(1)+r)*aprime*(single(1)-sj)+(single(1)-delta_o)*hprime*(single(1)-sj);
+else
+    FnsToEvaluate.accidentalbeqleft=@(aprime,hprime,a,h,z,r,sj,delta_o) (1+r)*aprime*(1-sj)+(1-delta_o)*hprime*(1-sj);
+end
 
 if useTauchen==0
     AggVars=EvalFnOnAgentDist_AggVars_FHorz_Case1(StationaryDist,Policy, FnsToEvaluate,Params,[],n_d,n_a,n_z,N_j,d_grid,a_grid,z_grid_J,simoptions);
@@ -251,8 +284,13 @@ Params.b=Params.b*(AggVars.pensiontaxrevenue.Mean/AggVars.pensionspend.Mean);
 %% Everything is working, now for general equilibrium
 GEPriceParamNames={'r','Tr'};
 
-GeneralEqmEqns.capitalmarkets=@(r,A,N,alpha,delta_k,Hr,delta_r) r-(alpha*((A-Hr*(1-((r+delta_r)/(1+r))))^(alpha-1))*(N^(1-alpha))-delta_k); % r=marginal product of capital, minus depreciation; with K'=A'-Hr'*(1-p), and p=(r+delta_r)/(1+r);
-GeneralEqmEqns.accidentalbequests=@(Tr,accidentalbeqleft,n) Tr-accidentalbeqleft/(1+n); % Eqn A.2 from Appendix of Chen2010
+if strcmp(precision,'single')
+    GeneralEqmEqns.capitalmarkets=@(r,A,N,alpha,delta_k,Hr,delta_r) r-(alpha*((A-Hr*(single(1)-((r+delta_r)/(single(1)+r))))^(alpha-single(1)))*(N^(single(1)-alpha))-delta_k); % r=marginal product of capital, minus depreciation; with K'=A'-Hr'*(1-p), and p=(r+delta_r)/(1+r);
+    GeneralEqmEqns.accidentalbequests=@(Tr,accidentalbeqleft,n) Tr-accidentalbeqleft/(single(1)+n); % Eqn A.2 from Appendix of Chen2010
+else
+    GeneralEqmEqns.capitalmarkets=@(r,A,N,alpha,delta_k,Hr,delta_r) r-(alpha*((A-Hr*(1-((r+delta_r)/(1+r))))^(alpha-1))*(N^(1-alpha))-delta_k); % r=marginal product of capital, minus depreciation; with K'=A'-Hr'*(1-p), and p=(r+delta_r)/(1+r);
+    GeneralEqmEqns.accidentalbequests=@(Tr,accidentalbeqleft,n) Tr-accidentalbeqleft/(1+n); % Eqn A.2 from Appendix of Chen2010
+end
 
 %% Alright, solve for the general eqm
 heteroagentoptions.verbose=1; % defaults
@@ -284,8 +322,13 @@ FnsToEvaluate.Homeownership=@(aprime,hprime,a,h,z) (hprime>0);
 FnsToEvaluate.TotalWealth=@(aprime,hprime,a,h,z) a+h; % NOT SURE IF THIS IS CORRECT DEFINITION OF TOTAL WEALTH
 FnsToEvaluate.LoanToValueRatio=@(aprime,hprime,a,h,z) (aprime<0)*abs(aprime/hprime);
 FnsToEvaluate.earnings=@(aprime,hprime,a,h,z,w,kappaj) w*kappaj*z;
-FnsToEvaluate.consumption=@(aprime,hprime,a,h,z,kappaj,r,tau_p,theta,upsilon,phi,alpha,delta_k,delta_o,delta_r,agej,Jr,b,Tr) Chen2010_ConsumptionFn(aprime,hprime,a,h,z,kappaj,r,tau_p,theta,upsilon,phi,alpha,delta_k,delta_o,delta_r,agej,Jr,b,Tr);
-FnsToEvaluate.housingservices=@(aprime,hprime,a,h,z,kappaj,r,tau_p,theta,upsilon,phi,alpha,delta_k,delta_o,delta_r,agej,Jr,b,Tr) Chen2010_HousingServicesFn(aprime,hprime,a,h,z,kappaj,r,tau_p,theta,upsilon,phi,alpha,delta_k,delta_o,delta_r,agej,Jr,b,Tr);
+if strcmp(precision,'single')
+    FnsToEvaluate.consumption=@(aprime,hprime,a,h,z,kappaj,r,tau_p,theta,upsilon,phi,alpha,delta_k,delta_o,delta_r,agej,Jr,b,Tr) Chen2010_ConsumptionFn_single(aprime,hprime,a,h,z,kappaj,r,tau_p,theta,upsilon,phi,alpha,delta_k,delta_o,delta_r,agej,Jr,b,Tr);
+    FnsToEvaluate.housingservices=@(aprime,hprime,a,h,z,kappaj,r,tau_p,theta,upsilon,phi,alpha,delta_k,delta_o,delta_r,agej,Jr,b,Tr) Chen2010_HousingServicesFn_single(aprime,hprime,a,h,z,kappaj,r,tau_p,theta,upsilon,phi,alpha,delta_k,delta_o,delta_r,agej,Jr,b,Tr);
+else
+    FnsToEvaluate.consumption=@(aprime,hprime,a,h,z,kappaj,r,tau_p,theta,upsilon,phi,alpha,delta_k,delta_o,delta_r,agej,Jr,b,Tr) Chen2010_ConsumptionFn(aprime,hprime,a,h,z,kappaj,r,tau_p,theta,upsilon,phi,alpha,delta_k,delta_o,delta_r,agej,Jr,b,Tr);
+    FnsToEvaluate.housingservices=@(aprime,hprime,a,h,z,kappaj,r,tau_p,theta,upsilon,phi,alpha,delta_k,delta_o,delta_r,agej,Jr,b,Tr) Chen2010_HousingServicesFn(aprime,hprime,a,h,z,kappaj,r,tau_p,theta,upsilon,phi,alpha,delta_k,delta_o,delta_r,agej,Jr,b,Tr);
+end
 
 if useTauchen==0
     [V,Policy]=ValueFnIter_Case1_FHorz(n_d,n_a,n_z,N_j,d_grid, a_grid, z_grid_J, pi_z_J, ReturnFn, Params, DiscountFactorParamNames, [], vfoptions);
@@ -351,7 +394,7 @@ elseif useTauchen==1
 end
 
 
-figure(1)
+figure(11)
 subplot(3,1,1); plot(Params.agejshifter+Params.agej,AgeConditionalStats2.earnings.Mean)
 title('Earnings (age conditional mean of)')
 subplot(3,1,2); plot(Params.agejshifter+Params.agej,AgeConditionalStats2.A.Mean)
@@ -359,7 +402,7 @@ title('Financial Wealth (age conditional mean of)')
 subplot(3,1,3); plot(Params.agejshifter+Params.agej,AgeConditionalStats2.H.Mean)
 title('Housing (age conditional mean of)')
 
-figure(2)
+figure(12)
 plot(Params.agejshifter+Params.agej,AgeConditionalStats2.consumption.Mean)
 hold on
 plot(Params.agejshifter+Params.agej,AgeConditionalStats2.housingservices.Mean)
@@ -369,7 +412,7 @@ legend('consumption','housing services', 'earnings')
 title('Consumption, Housing Services and Earnings')
 
 % Plot home-ownership based on 5-year age bins
-figure(3)
+figure(13)
 plot(20:5:85,AgeConditionalStats5.Homeownership.Mean)
 title('Home-ownership rate [Fig 1 of Chen 2010]')
 
